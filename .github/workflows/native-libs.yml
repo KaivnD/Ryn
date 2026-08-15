@@ -24,10 +24,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macOS: universal binaries (x86_64;arm64) published under both osx-x64 and
+          # osx-arm64 (see the Package step). CMAKE_OSX_DEPLOYMENT_TARGET=12 keeps the
+          # build loadable on older macOS (e.g. Ventura 13) — the SDK 15 default would
+          # emit 15.0-only libc++ symbols and a 15.0 load command.
           - os: macos-latest
             backend: WebKit
             rid: osx-arm64
-            cmake-args: -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+            cmake-args: -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
             lib-prefix: lib
             lib-ext: .dylib
             archive-ext: .tar.gz
@@ -117,11 +121,22 @@ jobs:
         run: |
           PTY_SRC="src/Ryn.Plugins.Shell/native/ryn_pty.c"
           PTY_LIB="${{ matrix.lib-prefix }}ryn-pty${{ matrix.lib-ext }}"
-          cc -shared -fPIC -O2 -lutil -o "staging/$PTY_LIB" "$PTY_SRC"
+          # macOS publishes one universal binary under both osx-x64 and osx-arm64
+          PTY_ARCH=""
+          if [ "${{ matrix.rid }}" = "osx-arm64" ]; then
+            PTY_ARCH="-arch x86_64 -arch arm64 -mmacosx-version-min=12.0"
+          fi
+          cc -shared -fPIC -O2 $PTY_ARCH -lutil -o "staging/$PTY_LIB" "$PTY_SRC"
 
       - name: Package (tar.gz)
         if: matrix.archive-ext == '.tar.gz'
-        run: tar -czf saucer-bindings-${{ matrix.rid }}${{ matrix.archive-ext }} -C staging .
+        run: |
+          tar -czf saucer-bindings-${{ matrix.rid }}${{ matrix.archive-ext }} -C staging .
+          # macOS binaries are universal (x86_64;arm64) — publish the same archive under the
+          # osx-x64 RID too, so Intel Macs can resolve the native libs.
+          if [ "${{ matrix.rid }}" = "osx-arm64" ]; then
+            cp saucer-bindings-osx-arm64.tar.gz saucer-bindings-osx-x64.tar.gz
+          fi
 
       - name: Package (zip)
         if: matrix.archive-ext == '.zip'
@@ -132,7 +147,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: saucer-bindings-${{ matrix.rid }}
-          path: saucer-bindings-${{ matrix.rid }}${{ matrix.archive-ext }}
+          path: saucer-bindings-*${{ matrix.archive-ext }}
 
   release:
     needs: build
